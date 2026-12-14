@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any, Literal
 from google.cloud import firestore
@@ -18,8 +19,27 @@ ApplicationStatus = Literal[
     "INTERVIEW",
     "REJECTED",
     "WITHDRAWN",
-    "OFFER"
+    "OFFER",
+    "DELETED"         # Job URL is gone (404/410/"job not found"); set by the liveness check or manually
 ]
+
+
+def normalize_job_key(company: str, title: str) -> str:
+    """
+    Canonical (company, title) key used to catch the SAME job listed under a
+    differently-formatted title. Learned from feedback: the doc ID is a hash of the raw
+    title, so "AI Platform Engineer @ Supabase" vs "AI Platform Engineer" and
+    "Senior Software Engineer - Developer Productivity" vs "..., Developer Productivity"
+    became separate records and the user was sent (and applied to) the same job twice.
+    """
+    comp = re.sub(r"[^a-z0-9]+", " ", (company or "").lower()).strip()
+    t = (title or "").lower()
+    t = re.sub(r"^\s*job application for\s+", "", t)  # Greenhouse <title> boilerplate
+    first = re.escape(comp.split()[0]) if comp else None
+    if first:  # trailing "at <Company>" / "@ <Company>"
+        t = re.sub(r"\s+(?:at|@)\s+" + first + r"\b.*$", "", t)
+    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
+    return f"{comp}|{t}"
 
 
 class DatabaseManager:
@@ -27,6 +47,7 @@ class DatabaseManager:
         self.db = firestore.Client(project=os.getenv("GCP_PROJECT_ID", "career-os-project"))
         self.app_collection = self.db.collection(app_collection)
         self.lead_collection = self.db.collection(lead_collection)
+        self._processed_keys: Optional[set] = None  # lazy cache of normalize_job_key() for existing records
 
     def _generate_job_id(self, company: str, title: str) -> str:
         """Generates a unique deterministic document key based on company and title."""
@@ -44,7 +65,20 @@ class DatabaseManager:
     def is_job_processed(self, company: str, title: str) -> bool:
         """Checks if a job lead was already scraped and analyzed in a prior run."""
         doc_id = self._generate_job_id(company, title)
-        return self.app_collection.document(doc_id).get().exists
+        if self.app_collection.document(doc_id).get().exists:
+            return True
+        # Same job under a differently-formatted title (see normalize_job_key).
+        return normalize_job_key(company, title) in self._load_processed_keys()
+
+    def _load_processed_keys(self) -> set:
+        """One projected scan per run (company+title only) instead of a query per job; backward
+        compatible with existing doc IDs, so no records need migrating."""
+        if self._processed_keys is None:
+            self._processed_keys = {
+                normalize_job_key(d.get("company", ""), d.get("title", ""))
+                for d in (doc.to_dict() for doc in self.app_collection.select(["company", "title"]).stream())
+            }
+        return self._processed_keys
 
     def save_application_record(
             self,
@@ -103,6 +137,8 @@ class DatabaseManager:
         }
 
         doc_ref.set(payload, merge=True)
+        if self._processed_keys is not None:
+            self._processed_keys.add(normalize_job_key(company, title))
         print(f"💾 Firestore Application Record Saved: {company} - {title} [{status}]")
         return doc_id
 

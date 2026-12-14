@@ -159,6 +159,10 @@ Each run walks through the same sequence of steps, in order:
      much experience, non-full-time roles, and roles not open to India are
      saved as SKIPPED with the reason and evidence quote, before any further
      LLM calls are spent on them.
+   - Before any of that, check the job URL is still live
+     (`OtherMCP/job_liveness.py`): postings that 404/410, redirect to a closed
+     Greenhouse board, or are gone from Oracle/Workday are saved as `DELETED`
+     and skipped. Uncertain results (timeouts, bot-blocks) never discard a job.
    - Score how well it matches your actual, verified experience.
    - Decide: apply, or skip — and if applying, at what priority.
    - If it's worth applying to, tailor your resume's summary and bullet points
@@ -187,7 +191,9 @@ The two halves of the daily email are scoped differently:
 The consequence: a `READY_TO_APPLY` job keeps appearing in the email every
 single day until you change its status. Once you've actually applied (or
 decided to pass), update that job's status in Firestore so it stops showing
-up:
+up. (Dead postings no longer wait for you: right before the email is sent,
+every listed job URL is re-checked and any that are gone are marked `DELETED`
+automatically and left out.)
 
 1. Open the [Firestore console](https://console.cloud.google.com/firestore/databases/-default-/data) for your GCP project (`career-os-project` unless you set `GCP_PROJECT_ID`).
 2. Go to the **`job_applications`** collection → find the document for that
@@ -199,7 +205,10 @@ up:
    submitted it, or `SKIPPED`/`WITHDRAWN` if you decided to pass. The full
    list (see `ApplicationStatus` in `db_manager.py`) is: `DISCOVERED`,
    `ANALYZED`, `SKIPPED`, `SHORTLISTED`, `TAILORED`, `READY_TO_APPLY`,
-   `APPLIED`, `OA`, `INTERVIEW`, `REJECTED`, `WITHDRAWN`, `OFFER`. Anything
+   `APPLIED`, `OA`, `INTERVIEW`, `REJECTED`, `WITHDRAWN`, `OFFER`, `DELETED`
+   (job link is dead). Any other free-text status also drops it from the email,
+   and a short reason in it (e.g. `JUNIOR_ROLE`, `LOCATION_INELIGIBLE`) is what
+   the feedback learning loop reads to tune filters. Anything
    other than `READY_TO_APPLY` (with `decision == "APPLY"` and HIGH/MEDIUM
    priority) drops it out of the next email.
 

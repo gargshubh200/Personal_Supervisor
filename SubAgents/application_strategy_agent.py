@@ -1,4 +1,5 @@
 import json
+import re
 from typing import List, Literal, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from google.genai import types
@@ -104,6 +105,29 @@ def determine_application_strategy(
                     reasoning=reason
                 )
 
+        # Check Excluded Title Patterns (regex; see config.yaml excluded_title_patterns)
+        for pattern in career_constraints.get("excluded_title_patterns", []):
+            if re.search(pattern, combined_title, re.IGNORECASE):
+                reason = f"Role title '{role_title}' matches excluded pattern '{pattern}'."
+                print(f"🛑 [Strategy Gate] HARD SKIP: {reason}")
+                return ApplicationStrategyOutput(
+                    company_name=company_name,
+                    role_title=role_title,
+                    decision="SKIP",
+                    priority="LOW",
+                    dealbreaker_triggered=True,
+                    dealbreaker_reason=reason,
+                    core_capability_match=False,
+                    fit_band="WEAK",
+                    desirability_positives=[],
+                    desirability_negatives=[],
+                    strongest_evidence=[],
+                    weakest_area=[reason],
+                    should_tailor_resume="NO",
+                    interview_preparation=[],
+                    reasoning=reason
+                )
+
     # ------------------------------------------------------------------
     # STAGE 2-4: DEALBREAKERS, FIT BAND, DESIRABILITY & PRIORITY (LLM, explicit rubric)
     # ------------------------------------------------------------------
@@ -142,6 +166,10 @@ def determine_application_strategy(
     STEP 1 — DEALBREAKERS. Set dealbreaker_triggered = true and decision = "SKIP" if ANY apply:
     - Active security clearance requirement (TS/SCI etc.).
     - Non-engineering core mandate (sales, cold-calling, support desk, pure frontend React/CSS).
+    - Customer-facing / pre-sales technical roles: the role owns customer accounts or a "book of business",
+      works alongside Sales / Account Directors, runs demos, workshops or executive discovery — even when the
+      title says "Applied AI", "Solutions" or "Architect" rather than "sales" (e.g. an AI Architect who is the
+      "CTO of a portfolio of customers"). The user rejected such a role as not aligned.
     - Primary programming language is Java, Go, Ruby, PHP, or TypeScript and Python is not first-class.
     - Fundamentally hardware, embedded, networking hardware, or datacenter operations.
     - Analyst / BI / reporting role rather than engineering.

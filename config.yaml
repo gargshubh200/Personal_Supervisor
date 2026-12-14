@@ -21,9 +21,11 @@ mcp_toggles:
   linkedin_hiring_posts: true
   ats_direct: true
   ats_google_dork: true
-  linkedin_jobs: true
+  linkedin_jobs: false
   indeed: true
-  wellfound: true
+  # wellfound disabled 2026-12-14 (feedback loop): of 28 Wellfound jobs reviewed, the user applied to 1
+  # (4%) vs 31% for company career sites; mostly generic small-shop roles, and 2 were already dead links.
+  wellfound: false
   glassdoor: true
   ambitionbox: false
 
@@ -168,6 +170,13 @@ career_strategy_constraints:
     - "cognizant"
     - "capgemini"
     - "hcl"                # IT services/outsourcing
+    # Learned from feedback (2026-12-14): consultancies / staffing / aggregators the LLM let through
+    # and the user passed on (0 applied): DC Tech Consulting x2, Insight Consultants, LTM, Jobgether, TalentRabbit.
+    - "consult"            # consulting / consultancy / consultants
+    - "ltm"                # LTIMindtree (IT services)
+    - "mindtree"
+    - "jobgether"          # aggregator repost
+    - "talentrabbit"       # staffing
 
   excluded_role_keywords:
     - "forward deployed"
@@ -206,6 +215,28 @@ career_strategy_constraints:
     - "analytics engineer"
     - "bi engineer"
     - "reporting analyst"
+    # ── Learned from user feedback on job_applications statuses (2026-12-14 loop) ──
+    # Entry-level titles: user rejected 4 (VoiceQube/Growstats "Junior Software Engineer",
+    # Crowe "Junior AI Platform Engineer", Secfix "Fresh grad") and applied to 0 of them.
+    # ("associate" is deliberately NOT here: user applied to 2 Associate roles.)
+    - "junior"
+    - "fresher"
+    - "fresh grad"
+    - "graduate"
+    - "entry level"
+    - "entry-level"
+    - "trainee"
+    # OpenAI "Applied AI Architect" was a pre-sales / customer-account role (ROLE_AND_EXPERIENCE_NOT_ALIGNED).
+    - "architect"
+
+  # Regexes (case-insensitive) matched against the title. Used where a plain substring would be wrong
+  # (e.g. "engineer i" would also hit "Engineer II", which the user DOES apply to).
+  # Learned from user passes (SKIPPED set by hand after the resume was already generated):
+  excluded_title_patterns:
+    - '\b(?:engineer|developer|sde|swe)\s*(?:iii|3)\b'   # "Software Engineer III/3": Google x3 + MongoDB, 0 of 4 applied
+    - '\b(?:engineer|developer|sde|swe)\s*(?:i|1)\b'     # entry level "Engineer I/1" (PowerSchool, Blackhawk), same reason as "junior"
+    - 'c\+\+'                                          # C/C++ roles (NetApp, Quantiq, Cypherock), 0 of 3 applied
+    - 'cyber\s?security|security platform'              # ServiceNow x2, Lumin Digital, 0 of 3 applied
 
   preferred_role_keywords:
     - "software engineer"

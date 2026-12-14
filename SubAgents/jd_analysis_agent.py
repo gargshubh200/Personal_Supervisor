@@ -65,6 +65,12 @@ def analyze_job_description(jd_text: str, listed_location: Optional[str] = None)
                         citizenship / work authorization / security clearance.
         UNCLEAR      -> remote with no stated country restriction and no India signal.
       Treat INR salaries, Indian cities, or Indian legal entities as India signals.
+      The location listed by the job source can be wrong, stale or a default (e.g. an Indian state
+      attached to a role that is really hired in Europe). The JD's OWN text wins: if the posting
+      enumerates specific countries/regions to hire in (e.g. a list of EU countries, "Remote - Estonia")
+      and India / APAC / worldwide is not among them, mark NOT_ELIGIBLE even when the source-listed
+      location names an Indian city or state. A salary quoted only in EUR/GBP/USD alongside such a
+      country list is further evidence of non-India hiring.
       Note: offering visa sponsorship to relocate abroad does NOT make a role ELIGIBLE.
     - location_evidence / experience_evidence: copy the exact sentence(s) you based the decision on.
 

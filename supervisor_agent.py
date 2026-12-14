@@ -34,6 +34,7 @@ from OtherMCP.personal_ops_mcp import generate_daily_standup_report
 from OtherMCP.ground_truth_mcp import _load_profile
 from OtherMCP.eligibility_mcp import check_candidate_eligibility
 from OtherMCP.dispatch_mcp import generate_tailored_resume_docx, generate_cover_letter_docx
+from OtherMCP.job_liveness import check_job_url, check_job_urls
 
 from SubAgents.master_profile_agent import generate_master_profile, find_latest_resume_in_candidate_folder
 
@@ -126,6 +127,27 @@ def _process_single_job(job: dict, db: DatabaseManager, generate_cover_letters: 
     job_url = job.get('url', '') or job.get('job_url', '')
 
     current_lifecycle_status = "DISCOVERED"
+
+    # 0. Liveness gate. ~27% of emailed jobs were later marked DELETED by the user (posting gone),
+    # so don't spend LLM / tailoring / Drive work on a dead URL. Only definitive evidence (404/410,
+    # Greenhouse ?error=true, empty Oracle requisition...) counts; UNKNOWN proceeds as normal.
+    liveness = check_job_url(job_url)
+    if liveness.status == "DEAD":
+        print(f"🪦 [Liveness Gate] DELETED {company} - {role}: {liveness.reason}")
+        db.save_application_record(
+            company=company,
+            title=role,
+            location=location,
+            match_score=0,
+            core_capability_score=0,
+            strategy="LOW",
+            decision="SKIP",
+            status="DELETED",
+            dealbreaker_triggered=True,
+            dealbreaker_reason=f"Job URL is dead: {liveness.reason}",
+            job_url=job_url
+        )
+        return
 
     # 1. Parse Job Description (incl. experience / employment type / location eligibility facts)
     jd_analysis = analyze_job_description(job["jd_text"], listed_location=location)
@@ -237,6 +259,27 @@ def _process_single_job(job: dict, db: DatabaseManager, generate_cover_letters: 
         drive_cover_letter_link=drive_cover_letter_link,
         job_url=job_url
     )
+
+
+def _drop_dead_listings(db: DatabaseManager, applications: list) -> list:
+    """
+    READY_TO_APPLY records are re-emailed every day until the user changes their status, so postings
+    go stale while sitting in the briefing. Re-check each URL right before sending: dead ones are
+    marked DELETED in Firestore (so they never show up again) and removed from the email.
+    """
+    if not applications:
+        return applications
+    results = check_job_urls([a.get("job_url", "") for a in applications])
+    live = []
+    for app in applications:
+        verdict = results.get(app.get("job_url", ""))
+        if verdict and verdict.status == "DEAD":
+            print(f"🪦 [Briefing Liveness] {app.get('company')} - {app.get('title')}: {verdict.reason} -> DELETED")
+            db.update_application_status(app["company"], app["title"], "DELETED", note=f"Auto-detected dead URL: {verdict.reason}")
+        else:
+            live.append(app)
+    print(f"🔗 Briefing liveness: {len(live)}/{len(applications)} listings still live.")
+    return live
 
 
 @observe(name="Supervisor Agent: Modular MCP Multi-Agent Run")
@@ -355,6 +398,7 @@ def run_modular_executive_pipeline(generate_cover_letters: bool = True):
     # --------------------------------------------------------------------------
     print("\n📧 STEP 4: Generating Daily Executive Briefing & Email Dispatch...")
     daily_summary = db.get_daily_standup_summary()
+    daily_summary["job_applications"] = _drop_dead_listings(db, daily_summary["job_applications"])
 
     if daily_summary["job_applications"] or daily_summary["hiring_leads"]:
         try:
